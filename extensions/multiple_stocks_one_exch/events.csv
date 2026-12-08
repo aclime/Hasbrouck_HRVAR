@@ -1,0 +1,13 @@
+date,time,event,tier,action,source
+2026-08-26,16:20,NVDA earnings (after close),1,drop_day_and_next,NVIDIA IR
+2026-09-16,14:00,FOMC decision,1,drop_day,federalreserve.gov
+2026-09-16,08:30,Retail sales (Aug),1,drop_day,census.gov
+2026-09-18,,Quad witching / index rebalance,2,flag,rule
+2026-09-24,10:00,New home sales (Aug),2,mask,census.gov
+2026-09-29,10:00,JOLTS (Aug),2,mask,bls.gov
+2026-09-30,08:30,PCE + GDP 3rd est.,1,drop_day,bea.gov
+2026-10-01,10:00,Construction spending (Aug),2,mask,census.gov
+2026-10-01,10:00,ISM manufacturing (unverified),2,mask,check
+2026-10-02,08:30,Employment Situation (Sep),1,drop_day,bls.gov
+2026-10-07,14:00,FOMC minutes,1,drop_day,federalreserve.gov
+2026-11-02,16:30,AAPL earnings (after close),1,drop_day_and_next,Apple IR

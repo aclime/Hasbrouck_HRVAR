@@ -1,0 +1,138 @@
+# Cross-stock information shares at 10 µs (AAPL, NVDA, SPY on NASDAQ).
+# Every number the pipeline uses lives here. The first block is the spec's defaults, verbatim;
+# the second block holds settings the spec leaves open, added by this implementation.
+
+# ---------------------------------------------------------------- spec defaults
+session: {start: "09:45:00", end: "16:00:00", presample_s: 10}
+system_symbols: [AAPL, NVDA, SPY]
+burst_symbols: {market: [IVV, VOO], sector: [XLK]}
+nasdaq_codes: [Q, T]                  # Q = NASDAQ-C (Tape C: AAPL, NVDA), T = NASDAQ-A,B (Tapes A/B: SPY, IVV, VOO, XLK)
+exclude_venue_codes: [D, E, S]        # D = FINRA ADF, E = non-exchange source, S = CTS (consolidated, not a venue).
+                                      # The spec's default was [D, E]; S added from the venue mapping.
+resolution_us: 10
+max_lag_s: 10
+har_blocks: doubling                  # doubling | finer (first 8 lags individually, then doubling)
+prices: log
+latency:
+  calib_window_ms: 10
+  onset_threshold: 0.05               # share of 10 ms cumulative response
+  pool: median_over_days_and_symbols
+  venue_site_fallback: {}             # optional, user-supplied venue -> data center, used only for venues
+                                      # with < 500 quote changes in a day. Unmapped thin venues are excluded
+                                      # from ROM (logged). Fill in from the venues' published locations, e.g.
+                                      # {A: Mahwah, C: Mahwah, M: Mahwah, N: Mahwah, P: Mahwah,
+                                      #  B: Carteret, X: Carteret, J: Secaucus, K: Secaucus, Y: Secaucus, Z: Secaucus}
+bursts:
+  window_us: 50                       # sensitivity: 100
+  pre_us: 20
+  post_us: 100
+  min_tick_move: 1
+ci:
+  n_blocks: 8
+  levels: [0.68, 0.95]
+  dist: t
+output: {results_dir: results, figures_dir: figures}   # report: REPORT.md (added; relative to this folder)
+
+dates:
+  start: 2026-09-17
+  end:   2026-10-01
+  target_days: 10                     # extend `end` until this many usable days remain
+  max_extend_days: 10                 # stop and ASK the user beyond this
+  exclude: [2026-09-30]               # manual drops; reasons go in events.csv
+events:
+  file: events.csv
+  mask_pre_min: 1                     # intraday mask: minutes before a release
+  mask_post_min: 5                    # minutes after
+  lag_buffer_s: 10                    # extra mask so no lag reaches into a masked window
+  auto_rules:
+    quad_witching: flag               # 3rd Friday of Mar/Jun/Sep/Dec: flag | drop_day
+    monthly_opex: none                # 3rd Friday of other months: none | flag | drop_day
+    pre_session_tier2: none           # 8:30 tier-2 releases before the 9:45 start: none | drop_day
+
+# --------------------------------------------------- added by this implementation
+taq:
+  # Columns wanted from taqm_YYYY.cqm_YYYYMMDD. Missing optional columns are logged and skipped.
+  # Verify with `cross_stock.py schema --date YYYY-MM-DD`.
+  required_columns: [sym_root, ex, bid, bidsiz, ask, asksiz, qu_seqnum, time_m, part_time]
+  optional_columns: [part_time_nano, sym_suffix, qu_cond, qu_cancel, secstat_ind, luld_bbo_indicator,
+                     natl_bbo_luld, natbbo_ind]
+  # Types per the WRDS data dictionary (cqm_2026): time_m and part_time are Time (microseconds);
+  # part_time_nano and time_m_nano are Int16 nanosecond offsets; the indicators are Char(1).
+  # LULD price bands are in separate luld_cqm_YYYYMMDD tables and are not needed here.
+  pull_from: "09:44:00"               # SIP-time lower bound of the SQL pull (quotes before 09:44:50 seed each venue's state)
+  pull_to: "16:00:30"
+  cache_dir: null                     # null: cache/ locally; <scratch>/crossstock_cache on WRDS
+
+venue_names:                          # TAQ exchange code -> name (labels in diagnostics, tables and logs)
+  A: NYSE American
+  B: NASDAQ OMX BX
+  C: NYSE National
+  D: ADF
+  G: 24X
+  H: MIAX
+  I: ISE
+  J: Cboe EDGA
+  K: Cboe EDGX
+  L: LTSE
+  M: NYSE Chicago
+  N: NYSE
+  P: NYSE Arca
+  Q: NASDAQ-C
+  S: CTS
+  T: NASDAQ-A,B
+  U: MEMX
+  V: IEX
+  W: CBSX
+  X: NASDAQ OMX PSX
+  Y: Cboe BYX
+  Z: Cboe BZX
+  NASDAQ_MAIN: NASDAQ                 # label for the combined NASDAQ quote (best across nasdaq_codes)
+
+cleaning:
+  # Quote conditions (Daily TAQ Client Spec v4.0). Which list applies depends on the symbol's SIP:
+  # UTP for NASDAQ-listed (AAPL, NVDA), CTA for NYSE/Arca-listed (SPY, IVV, VOO, XLK).
+  quote_plan: {AAPL: UTP, NVDA: UTP, SPY: CTA, IVV: CTA, VOO: CTA, XLK: CTA}
+  # Kept as firm and regular. Everything else is dropped: slow/manual quotes (A, B, E, F, H, U, W),
+  # non-firm (N), opening/closing (O, C), closed market maker (L), fast trading (F), imbalance (I),
+  # order influx (X), no open (Z), auctions (4). UTP Y (one-sided) is dropped as one-sided anyway.
+  keep_quote_conditions: {CTA: [R], UTP: [R]}
+  quote_condition_names:
+    CTA: {A: Slow on the Offer Side, B: Slow on the Bid Side, C: Closing,
+          E: Slow Quote on the Bid due to LRP or GAP Quote, F: Slow Quote on the Offer due to LRP or GAP Quote,
+          H: Slow Quote on the Bid and Offer Sides, L: Closed Market Maker (FINRA), N: Non-Firm Quote,
+          O: Opening Quote, R: "Regular, two-sided open quote (FINRA Open)",
+          U: Slow on the Bid and Offer Sides due to LRP or GAP Quote,
+          W: Slow Quote due to a Set Slow list on both the Bid and Offer sides, "4": On Demand Intra-Day Auction}
+    UTP: {A: "Manual Ask, automated Bid", B: "Manual Bid, automated Ask", F: Fast Trading,
+          H: Manual Bid and Ask, I: Order Imbalance, L: NBBO Closed Market Maker, N: Non-firm quote,
+          O: Opening quote automated, R: "NBBO Regular, two-sided open quote", U: Manual Bid and Ask (non-firm),
+          X: Order Influx, Y: NBBO Regular - One Sided Quote, Z: No Open/no resume, "4": Intraday Auction}
+  cancel_column: qu_cancel            # any non-empty value marks a cancelled/corrected quote
+  # Trading halts, LULD pauses and market-wide circuit breakers: column -> codes. Verify.
+  halt_indicators: {secstat_ind: ["2"]}   # values of natl_bbo_luld / luld_bbo_indicator are logged, not used
+  max_quote_gap_s: 60                 # backstop: a gap with no quote from any venue drops the day
+  presample_start: "09:44:50"
+
+latency_extra:
+  max_lag_ms: 50                      # calibration VECM lags (HAR blocks up to 50 ms)
+  individual_lags_us: 1000            # lags up to 1 ms enter one at a time, then doubling blocks;
+                                      # pure doubling blocks smear the onset to the block start
+  onset_measure: incremental          # incremental | cumulative (the spec's wording; biased early,
+                                      # see hrvar/latency.py onset() and tests/test_4_latency.py)
+  min_quote_changes: 500              # fewer quote changes in a day -> fallback or exclusion
+  flag_range_us: 20                   # flag a venue whose estimates range more than this across days
+  carteret_venues: [B, X]             # NASDAQ-family venues in Carteret; flagged if delta is not near 0
+  carteret_tolerance_us: 20
+  crosscheck_horizon_ms: 10
+
+estimation:
+  min_events_per_block: 200           # a block-regime with fewer events is dropped
+  min_blocks_for_se: 5
+  pair_warn_threshold: 5.0e+9         # warn before the event-pair loop if a day has more pairs
+  plot_summary: midpoint              # midpoint | lower | upper: the single number plotted
+  nw_lags: 2                          # Newey-West lags for the across-day mean
+  burst_dense_max_intervals: 5000     # regime windows are built row by row up to this length
+
+batch:
+  cores: 8                            # WRDS allows at most 8 cores and 48 GB per job
+  mem_per_core: 6G
