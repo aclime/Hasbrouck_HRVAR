@@ -1,0 +1,7 @@
+# Outputs derived from proprietary TAQ data stay out of the repository
+# (same policy as replication/**/output/ in the root .gitignore).
+results/
+figures/
+output/
+cache/
+REPORT.md
